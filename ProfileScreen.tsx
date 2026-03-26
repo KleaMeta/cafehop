@@ -1,0 +1,652 @@
+import React, { useState, useRef, useEffect } from "react";
+import {
+  View,
+  Text,
+  ScrollView,
+  TouchableOpacity,
+  TextInput,
+  Image,
+  Modal,
+  Dimensions,
+  StyleSheet,
+  Animated,
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+} from "react-native";
+import { useRole } from "../context/RoleContext";
+import BottomNav from "../components/ui/BottomNav";
+import Button from "../components/ui/Button";
+import { scale, moderateScale } from "../utils/responsive";
+import { Grid3X3, Star, Bookmark, Store, User, Heart, X, Camera, Layers, Plus, MapPin } from "lucide-react-native";
+import * as ImagePicker from "expo-image-picker";
+
+const { width: SCREEN_WIDTH } = Dimensions.get("window");
+
+type Comment = { text: string };
+type Post = {
+  id: number;
+  images: string[];       // up to 5 images per post
+  likes: number;
+  liked: boolean;
+  comments: Comment[];
+  caption?: string;
+  saved?: boolean;
+  location?: string;
+};
+
+export default function ProfileScreen() {
+  const { role } = useRole();
+  const isCafe = role === "cafe";
+
+  const { width } = Dimensions.get("window");
+  const contentWidth = Math.min(width * 0.9, 480);
+  const photoSize = (contentWidth - 6) / 3;
+
+  const profile = {
+    name: isCafe ? "Bean & Bloom Café" : "Harry Potter",
+    bio: isCafe
+      ? "Cozy neighbourhood café in Brooklyn ☕ | Mon–Sun 7am–8pm"
+      : "Exploring NYC cafés ☕✨",
+    stats: isCafe
+      ? { posts: 42, visits: 5420, rating: 4.8 }
+      : { posts: 27, visits: 340, favorites: 12 },
+  };
+
+  const [activeTab, setActiveTab] = useState<"photos" | "reviews" | "saved">("photos");
+
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const slideAnim = useRef(new Animated.Value(18)).current;
+  const tabFadeAnim = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(fadeAnim, { toValue: 1, duration: 380, useNativeDriver: true }),
+      Animated.timing(slideAnim, { toValue: 0, duration: 380, useNativeDriver: true }),
+    ]).start();
+  }, []);
+
+  const switchTab = (tab: "photos" | "reviews" | "saved") => {
+    Animated.timing(tabFadeAnim, { toValue: 0, duration: 120, useNativeDriver: true }).start(() => {
+      setActiveTab(tab);
+      Animated.timing(tabFadeAnim, { toValue: 1, duration: 200, useNativeDriver: true }).start();
+    });
+  };
+
+  const [selectedPost, setSelectedPost] = useState<Post | null>(null);
+  const [carouselIndex, setCarouselIndex] = useState(0);
+  const [commentInput, setCommentInput] = useState("");
+  const [isEditing, setIsEditing] = useState(false);
+  const [editableName, setEditableName] = useState(profile.name);
+  const [editableBio, setEditableBio] = useState(profile.bio);
+  const [showAddPost, setShowAddPost] = useState(false);
+  const [newPostCaption, setNewPostCaption] = useState("");
+  const [selectedImages, setSelectedImages] = useState<ImagePicker.ImagePickerAsset[]>([]);
+
+  const cafeCaptions = [
+    "Our signature pour-over ☕",
+    "Morning light in the lounge 🌤",
+    "Freshly baked croissants 🥐",
+    "Hand-crafted latte art ✨",
+    "The cozy reading nook 📚",
+    "Espresso bar at golden hour",
+    "Weekly special: matcha tonic 🍵",
+    "Our barista at work ☕",
+    "New seasonal blend is here!",
+    "Cinnamon roll Friday 🍂",
+    "Outdoor terrace is open 🌿",
+    "Meet the team! 👋",
+  ];
+
+  // Generate mock posts with 1–3 images each
+  const [posts, setPosts] = useState<Post[]>(
+    Array.from({ length: 12 }).map((_, i) => {
+      const imageCount = (i % 3) + 1; // 1, 2, or 3 images per post
+      return {
+        id: i,
+        images: Array.from({ length: imageCount }).map((__, j) =>
+          isCafe
+            ? `https://picsum.photos/seed/cafe${i + 10 + j * 5}/400`
+            : `https://picsum.photos/seed/post${i * 3 + j}/400`
+        ),
+        likes: isCafe ? Math.floor(Math.random() * 300) + 50 : Math.floor(Math.random() * 100),
+        liked: false,
+        caption: isCafe ? cafeCaptions[i % cafeCaptions.length] : "Study vibes ☕✨",
+        location: isCafe ? "Brooklyn, NY" : ["Brooklyn, NY", "Williamsburg, NY", "Manhattan, NY", "Queens, NY"][i % 4],
+        saved: false,
+        comments: [
+          { text: "Looks amazing!" },
+          { text: isCafe ? "Can't wait to visit!" : "Love this café" },
+        ],
+      };
+    })
+  );
+
+  const handleLike = (id: number) => {
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === id ? { ...p, liked: !p.liked, likes: p.liked ? p.likes - 1 : p.likes + 1 } : p
+      )
+    );
+    if (selectedPost?.id === id) {
+      setSelectedPost((prev) =>
+        prev ? { ...prev, liked: !prev.liked, likes: prev.liked ? prev.likes - 1 : prev.likes + 1 } : prev
+      );
+    }
+  };
+
+  const handleSave = (id: number) => {
+    setPosts((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, saved: !p.saved } : p))
+    );
+    if (selectedPost?.id === id) {
+      setSelectedPost((prev) =>
+        prev ? { ...prev, saved: !prev.saved } : prev
+      );
+    }
+  };
+
+  const openPost = (post: Post) => {
+    setSelectedPost(post);
+    setCarouselIndex(0);
+  };
+
+  const pickImages = async () => {
+    if (selectedImages.length >= 5) return;
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== "granted") {
+      alert("Camera roll permission is required.");
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsMultipleSelection: true,
+      selectionLimit: 5 - selectedImages.length,
+      quality: 0.8,
+    });
+    if (!result.canceled) {
+      setSelectedImages((prev) => [...prev, ...result.assets].slice(0, 5));
+    }
+  };
+
+  const removePickedImage = (index: number) => {
+    setSelectedImages((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleAddComment = () => {
+    if (!commentInput.trim() || !selectedPost) return;
+    const newComment: Comment = { text: commentInput.trim() };
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === selectedPost.id ? { ...p, comments: [...p.comments, newComment] } : p
+      )
+    );
+    setSelectedPost((prev) =>
+      prev ? { ...prev, comments: [...prev.comments, newComment] } : prev
+    );
+    setCommentInput("");
+  };
+
+  const handleAddPost = () => {
+    if (!newPostCaption.trim() && selectedImages.length === 0) return;
+    const newPost: Post = {
+      id: posts.length,
+      images:
+        selectedImages.length > 0
+          ? selectedImages.map((img) => img.uri)
+          : [`https://picsum.photos/seed/new${posts.length}/400`],
+      likes: 0,
+      liked: false,
+      caption: newPostCaption,
+      saved: false,
+      comments: [],
+    };
+    setPosts([newPost, ...posts]);
+    setNewPostCaption("");
+    setSelectedImages([]);
+    setShowAddPost(false);
+  };
+
+  // ─── Render ────────────────────────────────────────────────────────────────
+  return (
+    <View style={styles.container}>
+      <Animated.ScrollView
+        contentContainerStyle={{ paddingBottom: scale(100) }}
+        style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}
+      >
+        <View style={{ width: contentWidth, alignSelf: "center" }}>
+
+          {/* ── Profile Header ── */}
+          <View style={styles.header}>
+            <View style={styles.avatar}>
+              {isCafe ? <Store size={scale(44)} color="#888" /> : <User size={scale(44)} color="#888" />}
+            </View>
+
+            {isEditing ? (
+              <>
+                <TextInput style={styles.editInput} value={editableName} onChangeText={setEditableName} placeholder="Name" />
+                <TextInput style={styles.editInput} value={editableBio} onChangeText={setEditableBio} placeholder="Bio" multiline />
+              </>
+            ) : (
+              <>
+                <Text style={styles.name}>{editableName}</Text>
+                <Text style={styles.bio}>{editableBio}</Text>
+              </>
+            )}
+
+            <View style={styles.statsRow}>
+              <View style={styles.stat}>
+                <Text style={styles.statNumber}>{posts.length}</Text>
+                <Text style={styles.statLabel}>Posts</Text>
+              </View>
+              <View style={styles.stat}>
+                <Text style={styles.statNumber}>{isCafe ? "5.4k" : profile.stats.visits}</Text>
+                <Text style={styles.statLabel}>{isCafe ? "Check-ins" : "Visits"}</Text>
+              </View>
+              <View style={styles.stat}>
+                <Text style={styles.statNumber}>{isCafe ? "4.8 ★" : profile.stats.favorites}</Text>
+                <Text style={styles.statLabel}>{isCafe ? "Rating" : "Favourites"}</Text>
+              </View>
+            </View>
+
+            <View style={styles.buttonRow}>
+              <Button style={{ flex: 1, marginRight: scale(8) }} onPress={() => setIsEditing(!isEditing)}>
+                {isEditing ? "Save" : "Edit Profile"}
+              </Button>
+              <Button style={{ flex: 1 }} onPress={() => setShowAddPost(true)}>
+                Add Post
+              </Button>
+            </View>
+          </View>
+
+          {/* ── Tabs ── */}
+          <View style={styles.tabs}>
+            <TouchableOpacity onPress={() => switchTab("photos")}>
+              <Grid3X3 size={scale(22)} color={activeTab === "photos" ? "#D4A373" : "#777"} />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => switchTab("reviews")}>
+              <Star size={scale(22)} color={activeTab === "reviews" ? "#D4A373" : "#777"} />
+            </TouchableOpacity>
+            {!isCafe && (
+              <TouchableOpacity onPress={() => switchTab("saved")}>
+                <Bookmark size={scale(22)} color={activeTab === "saved" ? "#D4A373" : "#777"} />
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {/* ── Tab content ── */}
+          <Animated.View style={{ opacity: tabFadeAnim }}>
+
+            {/* Posts Grid */}
+            {activeTab === "photos" && (
+              <View style={styles.grid}>
+                {posts.map((post) => (
+                  <TouchableOpacity key={post.id} onPress={() => openPost(post)} style={{ position: "relative" }}>
+                    <Image
+                      source={{ uri: post.images[0] }}
+                      style={{ width: photoSize, height: photoSize, margin: 1, borderRadius: scale(4) }}
+                    />
+                    {/* Carousel indicator on thumbnail */}
+                    {post.images.length > 1 && (
+                      <View style={styles.carouselBadge}>
+                        <Layers size={scale(11)} color="#FFF" />
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+
+            {/* Reviews */}
+            {activeTab === "reviews" && (
+              <View style={styles.reviewsContainer}>
+                <Text style={styles.sectionTitle}>{isCafe ? "Customer Reviews" : "Reviews"}</Text>
+                {(isCafe
+                  ? [
+                      { text: "Best flat white in Brooklyn. Always consistent!", stars: 5 },
+                      { text: "Love the reading nook — perfect for WFH days.", stars: 5 },
+                      { text: "Croissants are fresh every morning. Highly recommend!", stars: 4 },
+                      { text: "Staff are super friendly, great ambience.", stars: 5 },
+                      { text: "The matcha latte is absolutely divine.", stars: 4 },
+                    ]
+                  : Array.from({ length: 5 }).map(() => ({
+                      text: "Great place! Love the atmosphere and coffee quality.",
+                      stars: 4,
+                    }))
+                ).map((review, i) => (
+                  <View key={i} style={styles.reviewItem}>
+                    <Text style={styles.reviewText}>{review.text}</Text>
+                    <View style={styles.reviewStars}>
+                      {Array.from({ length: 5 }).map((_, j) => (
+                        <Star key={j} size={scale(16)} color={j < review.stars ? "#D4A373" : "#ddd"} fill={j < review.stars ? "#D4A373" : "transparent"} />
+                      ))}
+                    </View>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {/* Saved */}
+            {activeTab === "saved" && !isCafe && (
+              <View style={styles.grid}>
+                {posts.filter((p) => p.saved).map((post) => (
+                  <TouchableOpacity key={post.id} onPress={() => openPost(post)} style={{ position: "relative" }}>
+                    <Image
+                      source={{ uri: post.images[0] }}
+                      style={{ width: photoSize, height: photoSize, margin: 1, borderRadius: scale(4) }}
+                    />
+                    {post.images.length > 1 && (
+                      <View style={styles.carouselBadge}>
+                        <Layers size={scale(11)} color="#FFF" />
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                ))}
+                {posts.filter((p) => p.saved).length === 0 && (
+                  <Text style={styles.emptyText}>Nothing saved yet.</Text>
+                )}
+              </View>
+            )}
+          </Animated.View>
+        </View>
+      </Animated.ScrollView>
+
+      {/* ── Add Post Modal ── */}
+      <Modal visible={showAddPost} animationType="slide" presentationStyle="pageSheet">
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+          <View style={styles.addPostModal}>
+            {/* Header */}
+            <View style={styles.addPostHeader}>
+              <TouchableOpacity onPress={() => { setShowAddPost(false); setSelectedImages([]); setNewPostCaption(""); }}>
+                <X size={scale(22)} color="#333" />
+              </TouchableOpacity>
+              <Text style={styles.addPostTitle}>New Post</Text>
+              <TouchableOpacity onPress={handleAddPost} disabled={!newPostCaption.trim() && selectedImages.length === 0}>
+                <Text style={[styles.addPostShareBtn, (!newPostCaption.trim() && selectedImages.length === 0) && { opacity: 0.4 }]}>Share</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView contentContainerStyle={{ padding: scale(16) }}>
+              {/* Image picker area */}
+              <View style={styles.imagePickerRow}>
+                {selectedImages.map((img, i) => (
+                  <View key={i} style={styles.pickedImageWrap}>
+                    <Image source={{ uri: img.uri }} style={styles.pickedImage} />
+                    <TouchableOpacity style={styles.removeImageBtn} onPress={() => removePickedImage(i)}>
+                      <X size={scale(10)} color="#FFF" />
+                    </TouchableOpacity>
+                  </View>
+                ))}
+                {selectedImages.length < 5 && (
+                  <TouchableOpacity style={styles.addImageBtn} onPress={pickImages}>
+                    <Camera size={scale(20)} color="#D4A373" />
+                    <Text style={styles.addImageText}>
+                      {selectedImages.length === 0 ? "Add photos" : "Add more"}
+                    </Text>
+                    {selectedImages.length > 0 && (
+                      <Text style={styles.addImageCount}>{selectedImages.length}/5</Text>
+                    )}
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              {/* Caption */}
+              <TextInput
+                placeholder="Write a caption…"
+                placeholderTextColor="#AAA"
+                value={newPostCaption}
+                onChangeText={setNewPostCaption}
+                multiline
+                style={styles.captionInput}
+              />
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* ── Post Detail Modal (Instagram-style) ── */}
+      <Modal visible={!!selectedPost} animationType="slide" presentationStyle="pageSheet">
+        {selectedPost && (
+          <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+            <View style={styles.detailModal}>
+
+              {/* Close button – top right, floating */}
+              <TouchableOpacity style={styles.detailCloseBtn} onPress={() => { setSelectedPost(null); setCommentInput(""); }}>
+                <X size={scale(18)} color="#333" />
+              </TouchableOpacity>
+
+              <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
+                {/* ── Carousel ── */}
+                <View style={{ width: SCREEN_WIDTH }}>
+                  <FlatList
+                    data={selectedPost.images}
+                    horizontal
+                    pagingEnabled
+                    showsHorizontalScrollIndicator={false}
+                    keyExtractor={(_, i) => i.toString()}
+                    onMomentumScrollEnd={(e) => {
+                      const idx = Math.round(e.nativeEvent.contentOffset.x / SCREEN_WIDTH);
+                      setCarouselIndex(idx);
+                    }}
+                    renderItem={({ item }) => (
+                      <Image
+                        source={{ uri: item }}
+                        style={{ width: SCREEN_WIDTH, height: SCREEN_WIDTH }}
+                        resizeMode="cover"
+                      />
+                    )}
+                  />
+                  {/* Dot indicators */}
+                  {selectedPost.images.length > 1 && (
+                    <View style={styles.dotsRow}>
+                      {selectedPost.images.map((_, i) => (
+                        <View
+                          key={i}
+                          style={[styles.dot, i === carouselIndex && styles.dotActive]}
+                        />
+                      ))}
+                    </View>
+                  )}
+                </View>
+
+                {/* ── Location ── */}
+                {selectedPost.location && (
+                  <View style={styles.locationRow}>
+                    <MapPin size={scale(13)} color="#D4A373" />
+                    <Text style={styles.locationText}>{selectedPost.location}</Text>
+                  </View>
+                )}
+
+                {/* ── Actions ── */}
+                <View style={styles.actionsRow}>
+                  <TouchableOpacity style={styles.actionBtn} onPress={() => handleLike(selectedPost.id)}>
+                    <Heart
+                      size={scale(24)}
+                      color={selectedPost.liked ? "#E0635A" : "#222"}
+                      fill={selectedPost.liked ? "#E0635A" : "transparent"}
+                      strokeWidth={selectedPost.liked ? 0 : 2}
+                    />
+                  </TouchableOpacity>
+                  <Text style={styles.likeCount}>{selectedPost.likes}</Text>
+                  <View style={{ flex: 1 }} />
+                  <TouchableOpacity style={styles.actionBtn} onPress={() => handleSave(selectedPost.id)}>
+                    <Bookmark
+                      size={scale(24)}
+                      color={selectedPost.saved ? "#D4A373" : "#222"}
+                      fill={selectedPost.saved ? "#D4A373" : "transparent"}
+                      strokeWidth={selectedPost.saved ? 0 : 2}
+                    />
+                  </TouchableOpacity>
+                </View>
+
+                {/* ── Caption ── */}
+                {selectedPost.caption ? (
+                  <Text style={styles.detailCaption}>{selectedPost.caption}</Text>
+                ) : null}
+
+                {/* ── Comments ── */}
+                {selectedPost.comments.length > 0 && (
+                  <View style={styles.commentsSection}>
+                    {selectedPost.comments.map((c, i) => (
+                      <Text key={i} style={styles.commentText}>{c.text}</Text>
+                    ))}
+                  </View>
+                )}
+              </ScrollView>
+
+              {/* ── Comment input ── */}
+              <View style={styles.commentBar}>
+                <TextInput
+                  placeholder="Add a comment…"
+                  placeholderTextColor="#AAA"
+                  value={commentInput}
+                  onChangeText={setCommentInput}
+                  style={styles.commentInput}
+                  returnKeyType="send"
+                  onSubmitEditing={handleAddComment}
+                />
+                <TouchableOpacity onPress={handleAddComment} disabled={!commentInput.trim()}>
+                  <Text style={[styles.commentPostBtn, !commentInput.trim() && { opacity: 0.4 }]}>Post</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
+        )}
+      </Modal>
+
+      <BottomNav />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: "#F7F3F0" },
+
+  // ── Profile header ──
+  header: { padding: scale(16), alignItems: "center" },
+  avatar: {
+    width: scale(100), height: scale(100), borderRadius: scale(50),
+    backgroundColor: "#E8DFD5", justifyContent: "center", alignItems: "center", marginBottom: scale(12),
+  },
+  name: { fontSize: moderateScale(18), fontWeight: "700", color: "#1A1A1A", marginTop: scale(4) },
+  bio: { fontSize: moderateScale(13), color: "#777", textAlign: "center", marginTop: scale(4), lineHeight: moderateScale(18) },
+  statsRow: { flexDirection: "row", justifyContent: "space-around", width: "100%", marginVertical: scale(14) },
+  stat: { alignItems: "center" },
+  statNumber: { fontSize: moderateScale(18), fontWeight: "700", color: "#1A1A1A" },
+  statLabel: { fontSize: moderateScale(12), color: "#888", marginTop: scale(2) },
+  buttonRow: { flexDirection: "row", width: "100%", marginTop: scale(4) },
+  editInput: {
+    borderWidth: 1, borderColor: "#DDD", borderRadius: scale(8),
+    padding: scale(8), marginVertical: scale(4), fontSize: moderateScale(15), width: "100%",
+    backgroundColor: "#FFF",
+  },
+
+  // ── Tabs ──
+  tabs: {
+    flexDirection: "row", justifyContent: "space-around",
+    paddingVertical: scale(12), borderBottomWidth: 1, borderBottomColor: "#DDD",
+  },
+
+  // ── Grid ──
+  grid: { flexDirection: "row", flexWrap: "wrap", marginTop: scale(2) },
+  carouselBadge: {
+    position: "absolute", top: scale(6), right: scale(6),
+    backgroundColor: "rgba(0,0,0,0.45)", borderRadius: scale(4), padding: scale(3),
+  },
+  emptyText: { fontSize: moderateScale(13), color: "#AAA", padding: scale(24), textAlign: "center", width: "100%" },
+
+  // ── Reviews ──
+  reviewsContainer: { padding: scale(16) },
+  sectionTitle: { fontSize: moderateScale(16), fontWeight: "700", color: "#1A1A1A", marginBottom: scale(12) },
+  reviewItem: { backgroundColor: "#FFF", padding: scale(12), borderRadius: scale(10), marginBottom: scale(10), borderWidth: 1, borderColor: "#EEE" },
+  reviewText: { fontSize: moderateScale(13), color: "#444", marginBottom: scale(8), lineHeight: moderateScale(18) },
+  reviewStars: { flexDirection: "row", gap: scale(2) },
+
+  // ── Add Post Modal ──
+  addPostModal: { flex: 1, backgroundColor: "#FFF" },
+  addPostHeader: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    paddingHorizontal: scale(16), paddingVertical: scale(14),
+    borderBottomWidth: 1, borderBottomColor: "#EEE",
+  },
+  addPostTitle: { fontSize: moderateScale(16), fontWeight: "700", color: "#1A1A1A" },
+  addPostShareBtn: { fontSize: moderateScale(15), fontWeight: "700", color: "#D4A373" },
+  imagePickerRow: {
+    flexDirection: "row", flexWrap: "wrap", gap: scale(8), marginBottom: scale(16),
+  },
+  pickedImageWrap: { position: "relative" },
+  pickedImage: { width: scale(90), height: scale(90), borderRadius: scale(8) },
+  removeImageBtn: {
+    position: "absolute", top: scale(4), right: scale(4),
+    backgroundColor: "rgba(0,0,0,0.55)", borderRadius: scale(10),
+    width: scale(18), height: scale(18), justifyContent: "center", alignItems: "center",
+  },
+  addImageBtn: {
+    width: scale(90), height: scale(90), borderRadius: scale(8),
+    borderWidth: 1.5, borderColor: "#D4A373", borderStyle: "dashed",
+    justifyContent: "center", alignItems: "center", gap: scale(4),
+    backgroundColor: "rgba(212,163,115,0.06)",
+  },
+  addImageText: { fontSize: moderateScale(11), color: "#D4A373", fontWeight: "600", textAlign: "center" },
+  addImageCount: { fontSize: moderateScale(10), color: "#AAA" },
+  captionInput: {
+    fontSize: moderateScale(15), color: "#1A1A1A", lineHeight: moderateScale(22),
+    minHeight: scale(100), textAlignVertical: "top",
+    borderWidth: 1, borderColor: "#EEE", borderRadius: scale(10),
+    padding: scale(12), backgroundColor: "#FAFAFA",
+  },
+
+  // ── Post Detail Modal ──
+  detailModal: { flex: 1, backgroundColor: "#FFF" },
+  detailCloseBtn: {
+    position: "absolute", top: scale(14), right: scale(14), zIndex: 10,
+    width: scale(32), height: scale(32), borderRadius: scale(16),
+    backgroundColor: "rgba(255,255,255,0.92)",
+    justifyContent: "center", alignItems: "center",
+    shadowColor: "#000", shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.15, shadowRadius: 3, elevation: 3,
+  },
+  dotsRow: {
+    flexDirection: "row", justifyContent: "center", alignItems: "center",
+    gap: scale(5), paddingVertical: scale(8),
+  },
+  dot: {
+    width: scale(6), height: scale(6), borderRadius: scale(3),
+    backgroundColor: "#CCC",
+  },
+  dotActive: { backgroundColor: "#D4A373", width: scale(8), height: scale(8), borderRadius: scale(4) },
+  actionsRow: {
+    flexDirection: "row", alignItems: "center",
+    paddingHorizontal: scale(14), paddingVertical: scale(10),
+  },
+  actionBtn: { padding: scale(4) },
+  likeCount: { fontSize: moderateScale(14), fontWeight: "600", color: "#1A1A1A", marginLeft: scale(6) },
+  detailCaption: {
+    paddingHorizontal: scale(16), paddingBottom: scale(10),
+    fontSize: moderateScale(14), color: "#1A1A1A", lineHeight: moderateScale(20),
+  },
+  commentsSection: {
+    paddingHorizontal: scale(16), paddingBottom: scale(16),
+    borderTopWidth: 1, borderTopColor: "#F0F0F0", paddingTop: scale(12), gap: scale(8),
+  },
+  commentText: {
+    fontSize: moderateScale(13), color: "#555", lineHeight: moderateScale(18),
+  },
+  commentBar: {
+    flexDirection: "row", alignItems: "center",
+    paddingHorizontal: scale(14), paddingVertical: scale(10),
+    borderTopWidth: 1, borderTopColor: "#EFEFEF",
+    backgroundColor: "#FFF", gap: scale(10),
+  },
+  commentInput: {
+    flex: 1, fontSize: moderateScale(14), color: "#1A1A1A",
+    backgroundColor: "#F7F3F0", borderRadius: scale(20),
+    paddingHorizontal: scale(14), paddingVertical: scale(8),
+  },
+  commentPostBtn: { fontSize: moderateScale(14), fontWeight: "700", color: "#D4A373" },
+  locationRow: {
+    flexDirection: "row", alignItems: "center", gap: scale(4),
+    paddingHorizontal: scale(14), paddingBottom: scale(8),
+  },
+  locationText: { fontSize: moderateScale(12), color: "#D4A373", fontWeight: "500" },
+});
